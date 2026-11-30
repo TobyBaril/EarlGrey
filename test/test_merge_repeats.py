@@ -59,18 +59,10 @@ class MergeRepeatsTests(unittest.TestCase):
             )
             self.assertEqual(result.returncode, 0, result.stderr)
             with revised_table.open() as handle:
-                unfiltered = {
-                    row["Family"]: row
-                    for row in csv.DictReader(handle, delimiter="\t")
-                }
+                unfiltered = {row["Family"]: row for row in csv.DictReader(handle, delimiter="\t")}
             with filt_sum.open() as handle:
-                filtered = {
-                    row["Family"]: row
-                    for row in csv.DictReader(handle, delimiter="\t")
-                }
-            filt_bed_lines = [
-                line for line in filt_bed.read_text().splitlines() if line.strip()
-            ]
+                filtered = {row["Family"]: row for row in csv.DictReader(handle, delimiter="\t")}
+            filt_bed_lines = [line for line in filt_bed.read_text().splitlines() if line.strip()]
             return unfiltered, filtered, filt_bed_lines
 
     def test_lowend_yes_excludes_short_repeats_from_filtered_summary(self):
@@ -101,10 +93,7 @@ class MergeRepeatsTests(unittest.TestCase):
         ]
         unfiltered, filtered, filt_bed_lines = self.run_merge_repeats(rows, lowend="no")
         self.assertEqual(len(filt_bed_lines), 2)
-        self.assertEqual(
-            filtered["DNA"]["Number of Elements"],
-            unfiltered["DNA"]["Number of Elements"],
-        )
+        self.assertEqual(filtered["DNA"]["Number of Elements"], unfiltered["DNA"]["Number of Elements"])
         self.assertEqual(filtered["DNA"]["Length Occupied"], "280")
 
 
