@@ -19,16 +19,8 @@ singularity shell -C --bind $(pwd):/data --writable earlgrey_sandbox/
 cd /data/
 earlGrey
 
-# Modify the configuration script to select the required Dfam 3.9 partitions
-# (https://www.dfam.org/releases/Dfam_3.9/families/FamDB/)
-# At minimum, partition 0 is required. Change 0-16 to whichever partitions you need.
-##### e.g. for partitions 0-5:
-sed -i '/^curl/ s/0-16/0-5/g' configure_dfam39.sh
-##### e.g. for specific partitions 1, 3, and 5:
-sed -i '/^curl/ s/0-16/1,3,5/g' configure_dfam39.sh
-
-# Run the configuration script to download and install the selected Dfam partitions
-bash configure_dfam39.sh
+# Run the interactive FamDB downloader and select the Dfam 4.0 partitions you need.
+download_dfam.py
 
 # Return to your data directory
 cd /data/

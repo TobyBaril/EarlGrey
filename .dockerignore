@@ -1,0 +1,7 @@
+.git
+.pixi
+pixi/.pixi
+.ruff_cache
+.trunk
+__pycache__
+*.pyc
