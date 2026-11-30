@@ -1,22 +1,33 @@
-# Docker Container 
+# Docker container
 
-A Docker container is provided without pre-downloaded Dfam partitions.
+The `-nodfam` image contains Earl Grey and its dependencies, but no downloaded
+Dfam partitions. Build the image from the repository root:
 
-I try to keep an up-to-date container in Docker Hub, but uploads may lag behind code releases. Currently, the recommended image ready for use is the `-nodfam` version. When running `earlGrey` interactively, instructions are printed to `stdout` and a helper script (`configure_dfam40.sh`) is generated in your working directory.
-
+```bash
+docker build -f Docker/Dockerfile -t earlgrey:local .
+docker run --rm earlgrey:local earlGrey -h
 ```
-# Interactive mode
-# Latest available image with no preconfigured partitions (RECOMMENDED!) - bind a directory, in my case the current directory using pwd
-docker run -it -v 'pwd':/data/ tobybaril/earlgrey:latest-nodfam
-# change to library directory
-cd /data/
-# run earlGrey to make the configuration script
+
+For a published image, replace `earlgrey:local` below with
+`tobybaril/earlgrey:7.4.2-nodfam` once that release has been published.
+
+```bash
+docker run -it -v "$(pwd):/data" --entrypoint /bin/bash earlgrey:local
+# Inside the container:
+cd /data
 earlGrey
-
-# run the configuration script (uses interactive FamDB downloader)
 bash configure_dfam40.sh
-
-# return to your data directory
-cd /data/
 ```
 
+The downloader installs Dfam 4.0 partitions inside the container. Preserve the
+configured container with `docker commit`, or use a writable persistent mount
+for the FamDB library directory. The image runs as root by default, so files
+written into a bind mount may be owned by root on the host. Dfam partitions can
+be large.
+
+To publish stable releases automatically, set the repository Actions secrets
+`DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` to a Docker Hub account and token
+with permission to push its `earlgrey` repository. Publishing a non-prerelease
+GitHub release tagged `vX.Y.Z` builds and smoke-tests that exact tag before
+pushing `X.Y.Z-nodfam` and `latest-nodfam`. The tag version must match
+`conda/meta.yaml`. A tag push alone does not publish an image.

@@ -16,7 +16,7 @@ usage()
 	Optional Parameters:
 		-t == Number of Threads (DO NOT specify more than are available)
        	-r == RepeatMasker species for annotation, or addition to custom library (Default: None)
-		-m == Remove putative spurious TE annotations <100bp? (yes/no, Default: no)
+		-m == Remove annotations of 100bp or shorter? (yes/no, Default: no)
 		-d == Create soft-masked genome at the end? (yes/no, Default: no)
 		-e == Run HELIANO as an optional step to detect Helitrons (yes/no, Default: no)
 		-h == Show help
@@ -52,6 +52,8 @@ makeDirectory()
 # Subprocess PrepGenome #
 prepGenome()
 {
+	local originalGenome
+	prepareGenomeCopy
 	if [ ! -L ${genome} ]; then
 		genome=$(realpath ${genome})
 	fi
@@ -72,21 +74,16 @@ prepGenome()
 		genOrig=${genome}
 		genome=${genome}.prep
 	fi
+	genOrig=$originalGenome
 }
 
 # Subprocess novoMask
 # Run RepeatMasker with the final processed library
 novoMask()
 {
-	if [ ! -z "$RepSpec" ] && [ ! -z "$startCust" ]; then
-		mkdir -p $OUTDIR/${species}_Curated_Library/
-		cd ${OUTDIR}/${species}_Curated_Library/
-		cat $latestFile $RepSub > ${species}_combined_library.fasta
-		latestFile=$(realpath ${species}_combined_library.fasta)
-	fi
 	cd ${OUTDIR}/${species}_RepeatMasker_Against_Custom_Library/
 	rmthreads=$(( ProcNum / 4 ))
-	RepeatMasker -lib $latestFile -no_is -lcambig -s -a -pa $rmthreads -dir ${OUTDIR}/${species}_RepeatMasker_Against_Custom_Library/ $genome
+	RepeatMasker -lib "$maskLibrary" -no_is -lcambig -s -a -pa $rmthreads -dir ${OUTDIR}/${species}_RepeatMasker_Against_Custom_Library/ $genome
 }
 
 # Subprocess heliano
@@ -100,47 +97,12 @@ heliano_optional()
 	helitron_gff=${OUTDIR}/${species}_heliano/HEL_${timestamp}/RC.representative.gff
 }
 
-# Subprocess rcMergeRepeats
-# Defragment repeat sequences to adjust for insertion times
-mergeRep()
-{
-	mkdir -p "${OUTDIR}/${species}_mergedRepeats/looseMerge"
-	if [ -s "$helitron_gff" ]; then
-		echo "Running loose merge with HELIANO output"
-		${SCRIPT_DIR}/rcMergeRepeatsLoose -f $genome -s $species -d ${OUTDIR}/${species}_mergedRepeats/looseMerge -u ${OUTDIR}/${species}_RepeatMasker_Against_Custom_Library/$(basename $genome).out -q ${OUTDIR}/${species}_RepeatMasker_Against_Custom_Library/$(basename $genome).tbl -t $ProcNum -b ${dict} -m $margin -e $helitron_gff
-	else
-		${SCRIPT_DIR}/rcMergeRepeatsLoose -f $genome -s $species -d ${OUTDIR}/${species}_mergedRepeats/looseMerge -u ${OUTDIR}/${species}_RepeatMasker_Against_Custom_Library/$(basename $genome).out -q ${OUTDIR}/${species}_RepeatMasker_Against_Custom_Library/$(basename $genome).tbl -t $ProcNum -b ${dict} -m $margin
-	fi
-
-	if [ -f "${OUTDIR}/${species}_mergedRepeats/looseMerge/${species}.filteredRepeats.bed" ]; then
-		awk '{OFS="\t"}{print $1, $2, $3, $4, $5, $6, $7, $8, toupper($9)}' ${OUTDIR}/${species}_mergedRepeats/looseMerge/${species}.filteredRepeats.gff > ${OUTDIR}/${species}_mergedRepeats/looseMerge/${species}.filteredRepeats.gff.1 && mv ${OUTDIR}/${species}_mergedRepeats/looseMerge/${species}.filteredRepeats.gff{.1,}
-	fi
-
-	if [ ! -f "${OUTDIR}/${species}_mergedRepeats/looseMerge/${species}.filteredRepeats.bed" ]; then
-		echo "ERROR: loose merge defragmentation failed, trying strict merge..."
-		cd ${OUTDIR}/${species}_mergedRepeats/
-		if [ -s "$helitron_gff" ]; then
-			${SCRIPT_DIR}/rcMergeRepeats -f $genome -s $species -d ${OUTDIR}/${species}_mergedRepeats/ -u ${OUTDIR}/${species}_RepeatMasker_Against_Custom_Library/$(basename $genome).out -q ${OUTDIR}/${species}_RepeatMasker_Against_Custom_Library/$(basename $genome).tbl -t $ProcNum -b ${dict} -m $margin -e $helitron_gff
-		else
-			${SCRIPT_DIR}/rcMergeRepeats -f $genome -s $species -d ${OUTDIR}/${species}_mergedRepeats/ -u ${OUTDIR}/${species}_RepeatMasker_Against_Custom_Library/$(basename $genome).out -q ${OUTDIR}/${species}_RepeatMasker_Against_Custom_Library/$(basename $genome).tbl -t $ProcNum -b ${dict} -m $margin
-		fi
-		if [ ! -f "${OUTDIR}/${species}_mergedRepeats/${species}.filteredRepeats.bed" ]; then
-			echo "ERROR: strict merge also failed, check ${OUTDIR}/${species}_RepeatMasker_Against_Custom_Library/$(basename $genome).out looks as expected"
-			exit 2
-		fi
-	fi
-}
-
 # Subprocess pieChart
 # Generate a pie chart summary of TE content
 charts()
 {
 	cd ${OUTDIR}/${species}_summaryFiles/
-	if [ -f "${OUTDIR}/${species}_mergedRepeats/looseMerge/${species}.filteredRepeats.bed" ]; then
-		${SCRIPT_DIR}/autoPie.sh -i ${OUTDIR}/${species}_mergedRepeats/looseMerge/${species}.filteredRepeats.summary -t ${OUTDIR}/${species}_RepeatMasker_Against_Custom_Library/$(basename $genome).tbl -p ${OUTDIR}/${species}_summaryFiles/${species}.summaryPie.pdf -o ${OUTDIR}/${species}_summaryFiles/${species}.highLevelCount.txt
-	else
-		${SCRIPT_DIR}/autoPie.sh -i ${OUTDIR}/${species}_mergedRepeats/${species}.filteredRepeats.summary -t ${OUTDIR}/${species}_RepeatMasker_Against_Custom_Library/$(basename $genome).tbl -p ${OUTDIR}/${species}_summaryFiles/${species}.summaryPie.pdf -o ${OUTDIR}/${species}_summaryFiles/${species}.highLevelCount.txt
-	fi
+	${SCRIPT_DIR}/autoPie.sh -i "${mergeDir}/${species}.filteredRepeats.summary" -t ${OUTDIR}/${species}_RepeatMasker_Against_Custom_Library/$(basename $genome).tbl -p ${OUTDIR}/${species}_summaryFiles/${species}.summaryPie.pdf -o ${OUTDIR}/${species}_summaryFiles/${species}.highLevelCount.txt
 }
 
 # Subprocess calcDivRL
@@ -154,21 +116,12 @@ calcDivRL()
 	# too long). Pass a short per-species path in /tmp to avoid this.
 	divcalc_tmp="/tmp/egdiv_${species}"
 	mkdir -p "${divcalc_tmp}"
-	if [ -z "$RepSpec" ]; then
-		python ${SCRIPT_DIR}/divergenceCalc/divergence_calc.py -l $latestFile -g $genOrig -i ${OUTDIR}/${species}_mergedRepeats/looseMerge/${species}.filteredRepeats.gff -o ${OUTDIR}/${species}_RepeatLandscape/${species}.filteredRepeats.withDivergence.gff -t $ProcNum -tmp "${divcalc_tmp}"
-		Rscript ${SCRIPT_DIR}/divergenceCalc/divergence_plot.R -s $species -g ${OUTDIR}/${species}_RepeatLandscape/${species}.filteredRepeats.withDivergence.gff -o ${OUTDIR}/${species}_RepeatLandscape/ && \
-		awk -F'\t' 'BEGIN{OFS="\t"} {gsub("NAME=","Name=",$9); gsub("TSTART=","tstart=",$9); gsub("TEND=","tend=",$9); gsub("SHORTTE=","shortte=",$9); gsub("TEGROUP=","tegroup=",$9); gsub("KIMURA80=","kimura80=",$9); gsub("NESTED=", "nested=", $9); print}' ${OUTDIR}/${species}_RepeatLandscape/${species}.filteredRepeats.withDivergence.gff > ${OUTDIR}/${species}_mergedRepeats/looseMerge/${species}.filteredRepeats.gff
-		rm -rf "${divcalc_tmp}"
-		cp ${OUTDIR}/${species}_RepeatLandscape/*.pdf ${OUTDIR}/${species}_summaryFiles/
-		cp ${OUTDIR}/${species}_RepeatLandscape/*_summary_table.tsv ${OUTDIR}/${species}_summaryFiles/${species}_divergence_summary_table.tsv
-	else
-		python ${SCRIPT_DIR}/divergenceCalc/divergence_calc.py -l ${OUTDIR}/${species}_Curated_Library/${species}_combined_library.fasta -g $genOrig -i ${OUTDIR}/${species}_mergedRepeats/looseMerge/${species}.filteredRepeats.gff -o ${OUTDIR}/${species}_RepeatLandscape/${species}.filteredRepeats.withDivergence.gff -t $ProcNum -tmp "${divcalc_tmp}"
-		Rscript ${SCRIPT_DIR}/divergenceCalc/divergence_plot.R -s $species -g ${OUTDIR}/${species}_RepeatLandscape/${species}.filteredRepeats.withDivergence.gff -o ${OUTDIR}/${species}_RepeatLandscape/ && \
-		awk -F'\t' 'BEGIN{OFS="\t"} {gsub("NAME=","Name=",$9); gsub("TSTART=","tstart=",$9); gsub("TEND=","tend=",$9); gsub("SHORTTE=","shortte=",$9); gsub("TEGROUP=","tegroup=",$9); gsub("KIMURA80=","kimura80=",$9); gsub("NESTED=", "nested=", $9); print}' ${OUTDIR}/${species}_RepeatLandscape/${species}.filteredRepeats.withDivergence.gff > ${OUTDIR}/${species}_mergedRepeats/looseMerge/${species}.filteredRepeats.gff
-		rm -rf "${divcalc_tmp}"
-		cp ${OUTDIR}/${species}_RepeatLandscape/*.pdf ${OUTDIR}/${species}_summaryFiles/
-		cp ${OUTDIR}/${species}_RepeatLandscape/*_summary_table.tsv ${OUTDIR}/${species}_summaryFiles/${species}_divergence_summary_table.tsv
-	fi
+	python ${SCRIPT_DIR}/divergenceCalc/divergence_calc.py -l "$maskLibrary" -g $genOrig -i ${mergeDir}/${species}.filteredRepeats.beforeDivergence.gff -o ${OUTDIR}/${species}_RepeatLandscape/${species}.filteredRepeats.withDivergence.gff -t $ProcNum -tmp "${divcalc_tmp}"
+	Rscript ${SCRIPT_DIR}/divergenceCalc/divergence_plot.R -s $species -g ${OUTDIR}/${species}_RepeatLandscape/${species}.filteredRepeats.withDivergence.gff -o ${OUTDIR}/${species}_RepeatLandscape/
+	awk -F'\t' 'BEGIN{OFS="\t"} {gsub("NAME=","Name=",$9); gsub("TSTART=","tstart=",$9); gsub("TEND=","tend=",$9); gsub("SHORTTE=","shortte=",$9); gsub("TEGROUP=","tegroup=",$9); gsub("KIMURA80=","kimura80=",$9); gsub("NESTED=", "nested=", $9); print}' ${OUTDIR}/${species}_RepeatLandscape/${species}.filteredRepeats.withDivergence.gff > ${mergeDir}/${species}.filteredRepeats.gff
+	rm -rf "${divcalc_tmp}"
+	cp ${OUTDIR}/${species}_RepeatLandscape/*.pdf ${OUTDIR}/${species}_summaryFiles/
+	cp ${OUTDIR}/${species}_RepeatLandscape/*_summary_table.tsv ${OUTDIR}/${species}_summaryFiles/${species}_divergence_summary_table.tsv
 }
 
 # Subprocess sweepUp
@@ -176,16 +129,9 @@ calcDivRL()
 sweepUp()
 {
 	cd ${OUTDIR}/${species}_summaryFiles/
-	if [ -f "${OUTDIR}/${species}_mergedRepeats/looseMerge/${species}.filteredRepeats.bed" ] && [ ! -f "${OUTDIR}/${species}_Curated_Library/${species}_combined_library.fasta" ]; then
-		cp ${OUTDIR}/${species}_mergedRepeats/looseMerge/${species}.filteredRepeats.bed ${OUTDIR}/${species}_mergedRepeats/looseMerge/${species}.filteredRepeats.gff $latestFile ${OUTDIR}/${species}_summaryFiles/
-	elif [ -f "${OUTDIR}/${species}_mergedRepeats/looseMerge/${species}.filteredRepeats.bed" ] && [ -f "${OUTDIR}/${species}_Curated_Library/${species}_combined_library.fasta" ]; then
-		cp ${OUTDIR}/${species}_mergedRepeats/looseMerge/${species}.filteredRepeats.bed ${OUTDIR}/${species}_mergedRepeats/looseMerge/${species}.filteredRepeats.gff ${OUTDIR}/${species}_Curated_Library/${species}_combined_library.fasta $latestFile ${OUTDIR}/${species}_summaryFiles/
-	elif [ ! -f "${OUTDIR}/${species}_mergedRepeats/looseMerge/${species}.filteredRepeats.bed" ] && [ ! -f "${OUTDIR}/${species}_Curated_Library/${species}_combined_library.fasta" ]; then
-		cp ${OUTDIR}/${species}_mergedRepeats/${species}.filteredRepeats.bed ${OUTDIR}/${species}_mergedRepeats/${species}.filteredRepeats.gff $latestFile ${OUTDIR}/${species}_summaryFiles/
-	elif [ ! -f "${OUTDIR}/${species}_mergedRepeats/looseMerge/${species}.filteredRepeats.bed" ] && [ -f "${OUTDIR}/${species}_Curated_Library/${species}_combined_library.fasta" ]; then
-		cp ${OUTDIR}/${species}_mergedRepeats/${species}.filteredRepeats.bed ${OUTDIR}/${species}_mergedRepeats/${species}.filteredRepeats.gff ${OUTDIR}/${species}_Curated_Library/${species}_combined_library.fasta $latestFile ${OUTDIR}/${species}_summaryFiles/
-	else
-		echo "Error: Cannot find required summary files, please check one of the following is present: ${OUTDIR}/${species}_mergedRepeats/looseMerge/${species}.filteredRepeats.bed and/or ${OUTDIR}/${species}_mergedRepeats/${species}.filteredRepeats.bed"
+	cp "${mergeDir}/${species}.filteredRepeats.bed" "${mergeDir}/${species}.filteredRepeats.gff" "$latestFile" "${OUTDIR}/${species}_summaryFiles/"
+	if [ "$maskLibrary" != "$latestFile" ]; then
+		cp "$maskLibrary" "${OUTDIR}/${species}_summaryFiles/"
 	fi
 }
 
@@ -224,6 +170,9 @@ Checks()
 		echo "ERROR: At least one of -l (custom library) or -r (RepeatMasker species) must be provided"
 		usage; exit 1
 	fi
+	if [ -n "$startCust" ]; then
+		startCust=$(realpath -e -- "$startCust") || { echo "ERROR: Custom library not found" >&2; exit 1; }
+	fi
 
 	if [[ "$species" = *[[:space:]]* ]]; then
 		echo "ERROR: The species name passed to -s contains whitespace (\"$species\"). This breaks directory paths and downstream commands. Please use an underscore or other separator instead, e.g. -s genus_species"
@@ -258,9 +207,9 @@ Checks()
 	fi
 
 	if [ "$margin" == "yes" ] ; then
-		margin=yes; echo "Short TE sequences <100bp will be removed from annotation"
+		margin=yes; echo "TE sequences of 100bp or shorter will be removed from annotation"
 	elif [ -z "$margin" ] || [ "$margin" == "no" ]; then
-		margin=no; echo "Short TE sequences <100bp will not be removed from annotation"
+		margin=no; echo "Short TE sequences will not be removed from annotation"
 	else
 		margin=no; echo "Margin not specified using (yes/no). Using default parameter (no)."
 	fi
@@ -372,6 +321,14 @@ SECONDS=0
 stage="Checking Parameters" && runningTea
 SCRIPT_DIR=/data/toby/EarlGrey/scripts/
 Checks
+directory=$(realpath "$directory")
+OUTDIR="${directory}/${species}_EarlGrey"
+source "${SCRIPT_DIR}/run_state.sh"
+source "${SCRIPT_DIR}/merge_selection.sh"
+libraryHash=""
+if [ -n "$startCust" ]; then libraryHash=$(sha256sum "$startCust" | cut -d' ' -f1); fi
+genomeHash=$(sha256sum "$genome" | cut -d' ' -f1)
+prepareRunState earlGreyAnnotationOnly "$genomeHash" "$RepSpec" "$startCust" "$libraryHash" "$margin" "$heli"
 stage="Making Directories" && runningTea
 makeDirectory
 
@@ -383,7 +340,7 @@ sleep 1
 
 # Stage 2 - Assign libraries to variables
 if [ ! -z "$startCust" ]; then
-	latestFile=$(realpath $startCust)
+	latestFile=$startCust
 fi
 if [ ! -z "$RepSpec" ]; then
 	resolveFamdbPath
@@ -398,6 +355,11 @@ if [ ! -z "$RepSpec" ]; then
 fi
 
 # Stage 5 - run the final RepeatMasker annotation using the refined TE consensus library
+maskLibrary=$latestFile
+if [ -n "$RepSpec" ] && [ -n "$startCust" ]; then
+	maskLibrary="${OUTDIR}/${species}_Curated_Library/${species}_combined_library.fasta"
+	cat "$latestFile" "$RepSub" > "$maskLibrary"
+fi
 if [ ! -f ${OUTDIR}/${species}_RepeatMasker_Against_Custom_Library/*.tbl ]; then
 	stage="Identifying Repeats Using Species-Specific Library" && runningTea
 	novoMask
@@ -431,7 +393,7 @@ if [ "$heli" == "yes" ]; then
 fi
 
 # Stage 6
-if [ ! -f ${OUTDIR}/${species}_mergedRepeats/looseMerge/${species}.filteredRepeats.bed ] ; then
+if ! selectMergeDir; then
 	stage="Defragmenting Repeats" && runningTea
 	mergeRep
 	sleep 1
@@ -454,7 +416,7 @@ sleep 1
 # Stage 8.5 Optional Softmask
 if [ "$softMask" == "yes" ]; then
 	stage="Generating Softmasked Genome" && runningTea
-	gunzip ${genome%.prep}.bak.gz && bedtools maskfasta -fi ${genome%.prep}.bak -bed ${OUTDIR}/${species}_mergedRepeats/looseMerge/${species}.filteredRepeats.bed -fo ${OUTDIR}/${species}_summaryFiles/${species}.softmasked.fasta -soft && gzip ${genome%.prep}.bak
+	gunzip ${genome%.prep}.bak.gz && bedtools maskfasta -fi ${genome%.prep}.bak -bed ${mergeDir}/${species}.filteredRepeats.bed -fo ${OUTDIR}/${species}_summaryFiles/${species}.softmasked.fasta -soft && gzip ${genome%.prep}.bak
 	sleep 1
 fi
 

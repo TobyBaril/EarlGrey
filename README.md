@@ -61,9 +61,12 @@ OpenBLAS blas_thread_init: or set a smaller OPENBLAS_NUM_THREADS to fit into wha
 TEstrainer limits BLAS/OpenMP threads to one per subprocess. If this message appears in another stage, try rerunning with fewer threads.
 
 # Changes in Latest Release
-Earl Grey v7.4.2 fixes filtered summary behavior when `-m yes` is used:
+Earl Grey v7.4.2 fixes filtered summaries and improves resume and installation behaviour:
 
 - **Short TE filtering applied to filtered summaries** ([#338](https://github.com/TobyBaril/EarlGrey/pull/338), `scripts/mergeRepeats.R`): when `-m yes`, TEs of 100 bp or shorter are now excluded from `filteredRepeats.summary`, matching `filteredRepeats.bed`. With `-m no`, short TEs remain in the summary.
+- **Safer resumes:** result-affecting option changes are rejected, and checksum-enabled runs preserve old outputs and rebuild from the changed input genome.
+- **Library and merge fixes:** custom and curated libraries can both be used for initial masking; resumed custom-library runs retain the library. Strict-merge fallback now feeds downstream analyses, and divergence can be rerun on resume.
+- **Container releases:** the Docker image is built from the current conda recipe, with a release workflow for publishing versioned images.
 
 ### Previous Changes
 Earl Grey v7.4.1 fixes repeat summary double-counting of SINE subclasses ([#335](https://github.com/TobyBaril/EarlGrey/issues/335)).
@@ -269,7 +272,7 @@ It is now possible to run some subroutines in Earl Grey (run either of these new
 - `earlGreyAnnotationOnly` can be used to run the final annotation and defragmentation steps in Earl Grey. This is useful if you have already run the BEAT process and have a library of _de novo_ TE consensus sequences that you would like to use to annotate a given genome. This script is also compatible with the `-r` flag to take known repeats from the databases used to configure RepeatMasker in addition to the custom repeat library.
 - *EXPERIMENTAL FEATURE:* I have also added an option to run [HELIANO](https://github.com/Zhenlisme/heliano) for improved detection of Helitrons, which are notoriously difficult to detect and classify using homology methods. This can be implemented by adding `-e yes` to the command line options after upgrading to v5.0.0. Currently, HELIANO annotations replace those which they overlap following the RepeatMasker run, which is performed during defragmentation (in a similar way to full-length LTRs being dealt with in `RepeatCraft`). Feedback is welcomed on this implementation, and I am continuing to test and improve the implementation of HELIANO within Earl Grey.
 - The settings used for HELIANO are: `--nearest -dn 6000 -flank_sim 0.5 -w 10000`. These can be modified in the earlGrey script of your specific installation.
-- *RESUME BEHAVIOUR:* Re-running Earl Grey into an existing output directory already skips stages whose outputs are present. By default this skip is based on output existence only, so reusing an output directory with a **different** input genome could reuse stale results. Adding `-v yes` enables checksum-validated resume: when a stage completes, the sha256 of the input genome is recorded under `<output>/<species>_EarlGrey/.earlGrey_stamps/`, and on restart any stage is rerun if its recorded checksum is missing or no longer matches the current genome. This is off by default (`-v no`), and with it off the pipeline behaves exactly as before. Note that a stale stage re-executes over its existing stage directory and does not automatically clear prior outputs, so for a changed genome a fresh output directory is still the safest choice.
+- *RESUME BEHAVIOUR:* Runs record result-affecting options and custom library checksums. A mismatch stops the run: use a fresh output directory to change these settings. Existing runs made before this manifest cannot be verified and also require a fresh output directory. Thread count, memory controls, progress display and `-d` may be changed when resuming. `earlGrey` still skips existing stages by default and does not check the genome (`-v no`). With `-v yes`, it prepares an independent genome copy in the output directory and checks the input genome checksum. If it changed, prior stage outputs are preserved under `.earlGrey_previous.*` and the pipeline starts those stages afresh. Enabling `-v` on an existing unverified run also starts fresh stages. `earlGreyLibConstruct` and `earlGreyAnnotationOnly` also prepare an output-local copy, check the input genome as part of their run manifest, and require a fresh output directory if it changes.
 
 Thank you for your continued support and enthusiasm for Earl Grey!
 
@@ -301,7 +304,7 @@ tar -xzf test/test_summaryFiles.tar.gz -C test/
 # The expected files will be extracted to test/test_summaryFiles/
 # Your results will be in test/output_dir/test_EarlGrey/test_summaryFiles/
 # check the example results extracted correctly using the md5 checksums provided in the tar archive
-md5sum -c test/test_summaryFiles/checksums.md5
+(cd test/test_summaryFiles && md5sum -c checksums.md5)
 
 # Use these files to compare summaries and annotations. The best overview to check a successful run is to compare your high level count summary table to `test/test_summaryFiles/test.highLevelCount.kable`. 
 ```
@@ -311,6 +314,10 @@ Because RepeatModeler performs random sampling of the genome to seed consensus b
 # Example
 
 Given an input genome, Earl Grey will run through numerous steps to identify, curate, and annotate transposable elements (TEs). We recommend running earlGrey within a tmux or screen session, so that you can log off and leave Earl Grey running.
+
+When both `-r` and `-l` are supplied to `earlGrey` or `earlGreyLibConstruct`,
+the initial mask uses both the selected curated sequences and the custom
+library. In `earlGrey`, both are also included in the final annotation library.
 
 There are several required and optional parameters for your Earl Grey run:
 ```
@@ -326,7 +333,7 @@ Required Parameters:
 		-i == Number of Iterations to BLAST, Extract, Extend (Default: 10)
 		-f == Number flanking basepairs to extract (Default: 1000)
 		-c == Cluster TE library to reduce redundancy? (yes/no, Default: no)
-		-m == Remove putative spurious TE annotations <100bp? (yes/no, Default: no)
+		-m == Remove annotations of 100bp or shorter? (yes/no, Default: no)
 		-d == Create soft-masked genome at the end? (yes/no, Default: no)
 		-n == Max number of sequences used to generate consensus sequences (Default: 20)
 		-a == minimum number of sequences required to build a consensus sequence (Default: 3)
@@ -517,14 +524,12 @@ After this, you are ready to go! Just remember to activate the _intel_ terminal 
 
 # Docker Container 
 
-A Docker container is provided without pre-downloaded Dfam partitions.
-
-I try to keep an up-to-date container in Docker Hub, but uploads may lag behind code releases. Use the `-nodfam` image and configure Dfam after starting the container. Running `earlGrey` interactively prints instructions and generates `configure_dfam40.sh` in your working directory. After initial setup, you can commit the configured container and reuse it for interactive or non-interactive runs.
+A Docker container is provided without pre-downloaded Dfam partitions. Stable GitHub releases build and publish versioned `-nodfam` images and `latest-nodfam` when the Docker Hub credentials are configured. See the [Docker instructions](Docker/README.md) for building and configuring the image.
 
 ```
 # Interactive mode
 # Latest available image with no preconfigured partitions (RECOMMENDED!) - bind a directory, in my case the current directory using pwd
-docker run -it -v 'pwd':/data/ tobybaril/earlgrey:latest-nodfam
+docker run -it -v "$(pwd):/data" --entrypoint /bin/bash tobybaril/earlgrey:latest-nodfam
 # change to library directory
 cd /data/
 # run earlGrey to make the configuration script
@@ -539,16 +544,16 @@ cd /data/
 # to quit the container and leave it running so you can commit the configured changes
 # ctrl + p; ctrl + q
 
-# get container ID to commit (not necessarily required if you leave the container running. If you kill the container and start again, you would need to reconfigure the DFAM libraries, so this is recommended. However, the container will be BIG depending on which parts of DFAM you pull.
+# get container ID to commit (not necessarily required if you leave the container running). If you kill the container and start again, you would need to reconfigure the DFAM libraries, so this is recommended. However, the container will be BIG depending on which parts of DFAM you pull.
 docker ps -a
 
 # commit the modified container so you can use at will (replace yourdockerusername with your docker username)
 docker commit [container_ID] yourdockerusername/earlgrey:configured
 
 # you can then run non-interatively if required:
-docker run -v 'pwd':/data/ yourdockerusername/earlgrey:configured earlGrey -g /data/GENOME.fasta -s nonInteractiveTest -o /data/ -t 8
+docker run -v "$(pwd):/data" yourdockerusername/earlgrey:configured earlGrey -g /data/GENOME.fasta -s nonInteractiveTest -o /data/ -t 8
 
 # alternatively you can still run interactive sessions
-docker run -it -v 'pwd':/data/ yourdockerusername/earlgrey:configured
+docker run -it -v "$(pwd):/data" --entrypoint /bin/bash yourdockerusername/earlgrey:configured
 ``` 
 
