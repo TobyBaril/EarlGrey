@@ -6,6 +6,7 @@ import argparse
 import re
 import subprocess
 import tempfile
+import shutil
 import Bio
 from Bio import SeqIO, AlignIO
 from Bio.Align import AlignInfo, MultipleSeqAlignment
@@ -77,6 +78,11 @@ def con_maker(aln_in):
 seq_name=re.sub('.*/', '', args.in_seq)
 run_dir=args.directory+'/run_'+args.iteration
 in_seq_path=args.directory+'/run_'+args.iteration+'/mafft/'+seq_name
+# record families that were retained unchanged because of empty sequence data
+def flag_for_check(reason):
+  with open(args.directory+'/sequences_to_check.tsv', 'a') as log:
+    log.write(seq_name+'\trun_'+args.iteration+'\t'+reason+'\n')
+  print(seq_name+': '+reason+'; retaining original consensus and flagging for review', file=sys.stderr)
 out_seq_path=args.directory+'/run_'+args.iteration+'/TEtrim/'+seq_name
 # read sequence
 if args.debug == 'TRUE':
@@ -90,6 +96,11 @@ if _bio_modern:
   og_con = SeqRecord(seq= align[0].seq.replace("-", ""), id=align[0].id, name=align[0].id)
 else:
   og_con = SeqRecord(seq= align[0].seq.ungap("-"), id=align[0].id, name=align[0].id)
+if not og_con.seq:
+  # nothing usable in the alignment: keep the raw input consensus and flag it
+  flag_for_check('original consensus has no sequence data')
+  shutil.copyfile(run_dir+'/raw/'+seq_name, run_dir+'/TEtrim_complete/'+seq_name)
+  sys.exit()
 SeqIO.write(og_con, (args.directory+'/run_'+args.iteration+'/TEtrim_con/og_'+seq_name),"fasta")
 align = align[1:]
 
@@ -112,13 +123,20 @@ del align, bp_trimmed
 # create unaligned sequences
 if args.debug == 'TRUE':
   print('Creating unaligned sequences')
+nonempty_sequences = 0
 with open((args.directory+'/run_'+args.iteration+'/TEtrim_unaln/temp_'+seq_name), "w") as o:
   for record in SeqIO.parse((args.directory+'/run_'+args.iteration+'/TEtrim_bp/trimmed_'+seq_name), "fasta"):
     if _bio_modern:
       record.seq = record.seq.replace("-", "")
     else:
       record.seq = record.seq.ungap("-")
-    SeqIO.write(record, o, "fasta-2line")
+    if record.seq:
+      SeqIO.write(record, o, "fasta-2line")
+      nonempty_sequences += 1
+if nonempty_sequences < args.minimum_seq:
+  flag_for_check('too few non-empty sequences after trimming')
+  SeqIO.write(og_con, (args.directory+'/run_'+args.iteration+'/TEtrim_complete/'+seq_name),"fasta")
+  sys.exit()
 
 ### run blast ###
 if args.debug == 'TRUE':
@@ -181,6 +199,10 @@ if args.debug == 'TRUE':
 align_2=AlignIO.read((args.directory+'/run_'+args.iteration+'/TEtrim_mafft/mafft_'+seq_name), "fasta")
 con_2=SeqRecord(con_maker(align_2),id=final_id,description=final_id)
 SeqIO.write(con_2, (args.directory+'/run_'+args.iteration+'/TEtrim_con/cleaned_'+seq_name),"fasta")
+if not con_2.seq:
+  flag_for_check('new consensus is empty')
+  SeqIO.write(og_con, (args.directory+'/run_'+args.iteration+'/TEtrim_complete/'+seq_name),"fasta")
+  sys.exit()
 # Run final blast
 if args.debug == 'TRUE':
   print('Final blast')

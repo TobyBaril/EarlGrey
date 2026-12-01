@@ -400,10 +400,16 @@ class TEtrimTests(unittest.TestCase):
         blast = self.bin / "blastn"
         blast.write_text(
             "#!/usr/bin/env python3\n"
-            "import sys\n"
+            "import os,sys\n"
+            "from Bio import SeqIO\n"
+            "open(os.environ['FAKE_BLAST_LOG'], 'a').write('blast\\n')\n"
+            "if os.environ.get('FAKE_BLAST_FAIL'): sys.exit(3)\n"
+            "for flag in ('-query', '-subject'):\n"
+            " records=list(SeqIO.parse(sys.argv[sys.argv.index(flag)+1], 'fasta'))\n"
+            " if not records or any(not r.seq for r in records): sys.exit(3)\n"
             "if '-out' in sys.argv:\n"
-            " open(sys.argv[sys.argv.index('-out')+1], 'w').write('8\\t8\\t8\\t100\\n')\n"
-            "else:\n"
+            " open(sys.argv[sys.argv.index('-out')+1], 'w').write('' if os.environ.get('FAKE_FINAL_NO_HITS') else '8\\t8\\t8\\t100\\n')\n"
+            "elif not os.environ.get('FAKE_NO_HITS'):\n"
             " print('family\\ts1\\t100\\nfamily\\ts2\\t100\\nfamily\\ts3\\t100')\n"
         )
         mafft = self.bin / "mafft"
@@ -412,17 +418,20 @@ class TEtrimTests(unittest.TestCase):
             "import os,sys\n"
             "open(os.environ['FAKE_MAFFT_LOG'], 'w').write(' '.join(sys.argv[1:]))\n"
             "if os.environ.get('FAKE_MAFFT_FAIL'): sys.exit(1)\n"
-            "sys.stdout.write(open(sys.argv[-1]).read())\n"
+            "sys.stdout.write(open(os.environ.get('FAKE_MAFFT_ALIGNMENT', sys.argv[-1])).read())\n"
         )
         blast.chmod(0o755)
         mafft.chmod(0o755)
 
-    def run_trim(self, flag, fail=False):
+    def run_trim(self, flag, fail=False, extra_env=None):
         env = os.environ.copy()
         env["PATH"] = str(self.bin) + os.pathsep + env["PATH"]
         env["FAKE_MAFFT_LOG"] = str(self.root / "mafft.log")
+        env["FAKE_BLAST_LOG"] = str(self.root / "blast.log")
         if fail:
             env["FAKE_MAFFT_FAIL"] = "1"
+        if extra_env:
+            env.update(extra_env)
         return subprocess.run(
             [sys.executable, str(SCRIPTS / "TEtrim.py"), "-i",
              str(self.run_dir / "mafft" / "family.fa"), "-d", str(self.root),
@@ -442,6 +451,69 @@ class TEtrimTests(unittest.TestCase):
         self.assertIn("--large", (self.root / "mafft.log").read_text())
         self.assertFalse((self.run_dir / "TEtrim_mafft" / "mafft_family.fa").exists())
         self.assertFalse((self.run_dir / "TEtrim_complete" / "family.fa").exists())
+
+    def test_empty_trimmed_copies_retain_seed_without_blast(self):
+        for copies in (">s1\nA---\n>s2\n-C--\n>s3\n--G-\n",
+                       ">s1\nAC--\n>s2\nAC--\n>s3\n--G-\n"):
+            with self.subTest(copies=copies):
+                (self.run_dir / "mafft" / "family.fa").write_text(">family\nACGT\n" + copies)
+                result = self.run_trim("--fast")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("ACGT", (self.run_dir / "TEtrim_complete" / "family.fa").read_text())
+                self.assertFalse((self.root / "blast.log").exists())
+
+    def test_empty_trimmed_copy_is_excluded_before_blast(self):
+        (self.run_dir / "mafft" / "family.fa").write_text(
+            ">family\nACGT\n>s1\nACG-\n>s2\nACG-\n>s3\nACG-\n>s4\n---T\n"
+        )
+        result = self.run_trim("--fast")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn(">s4", (self.run_dir / "TEtrim_unaln" / "temp_family.fa").read_text())
+        self.assertTrue((self.run_dir / "TEtrim_complete" / "family.fa").exists())
+
+    def test_empty_new_consensus_retains_seed_without_final_blast(self):
+        (self.run_dir / "mafft" / "family.fa").write_text(
+            ">family\nAAAA\n>s1\nAA--\n>s2\nA--A\n>s3\n-A-A\n"
+        )
+        second_alignment = self.root / "second_alignment.fa"
+        second_alignment.write_text(">s1\nAA--\n>s2\nA--A\n>s3\n-A-A\n")
+        result = self.run_trim("--fast", extra_env={
+            "FAKE_MAFFT_ALIGNMENT": str(second_alignment),
+        })
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("AAAA", (self.run_dir / "TEtrim_complete" / "family.fa").read_text())
+        self.assertEqual((self.root / "blast.log").read_text().count("blast"), 1)
+
+    def test_no_blast_hits_retain_seed(self):
+        for mode in ("FAKE_NO_HITS", "FAKE_FINAL_NO_HITS"):
+            with self.subTest(mode=mode):
+                result = self.run_trim("--fast", extra_env={mode: "1"})
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("ACGTACGT", (self.run_dir / "TEtrim_complete" / "family.fa").read_text())
+
+    def test_blast_error_is_not_treated_as_no_hits(self):
+        result = self.run_trim("--fast", extra_env={"FAKE_BLAST_FAIL": "1"})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse((self.run_dir / "TEtrim_complete" / "family.fa").exists())
+
+    def test_empty_seed_is_flagged_and_raw_consensus_retained(self):
+        (self.run_dir / "mafft" / "family.fa").write_text(
+            ">family\n----\n>s1\nACGT\n>s2\nACGT\n>s3\nACGT\n"
+        )
+        (self.run_dir / "raw").mkdir()
+        (self.run_dir / "raw" / "family.fa").write_text(">family\nACGTACGT\n")
+        result = self.run_trim("--fast")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("ACGTACGT", (self.run_dir / "TEtrim_complete" / "family.fa").read_text())
+        self.assertIn("family.fa\trun_1\t", (self.root / "sequences_to_check.tsv").read_text())
+
+    def test_empty_trimmed_copies_are_flagged(self):
+        (self.run_dir / "mafft" / "family.fa").write_text(
+            ">family\nACGT\n>s1\nA---\n>s2\n-C--\n>s3\n--G-\n"
+        )
+        result = self.run_trim("--fast")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("family.fa\trun_1\t", (self.root / "sequences_to_check.tsv").read_text())
 
 
 class BlastPreparationTests(unittest.TestCase):
@@ -506,6 +578,15 @@ class BlastPreparationTests(unittest.TestCase):
         result = self.run_setup()
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse((self.root / "run_1/TEtrim_complete/family.fa").exists())
+
+    def test_no_genome_hits_retain_seed(self):
+        self.table.write_text("")
+        result = self.run_setup()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            (self.root / "run_1/TEtrim_complete/family.fa").read_text(),
+            (self.root / "run_1/raw/family.fa").read_text(),
+        )
 
 
 @unittest.skipUnless(os.environ.get("TEST_TESTRAINER_INTEGRATION"), "integration test is opt-in")

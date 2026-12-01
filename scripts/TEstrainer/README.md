@@ -19,6 +19,12 @@ Example command
 
 If a repeat's new consensus is more than 25% longer than its previously consensus sequence and aligns to the starting consensus sequence it this cycle is repeated.
 
+When no suitable BLAST hits remain, or trimming leaves too few non-empty copies
+or an empty new consensus, TEstrainer retains the current input consensus for
+that iteration. Families retained because of empty sequence data are listed
+(name, run, reason) in `sequences_to_check.tsv` in the TEstrainer output
+directory for later review. BLAST execution errors are still reported as failures.
+
 
 ## Required packages and databases
 

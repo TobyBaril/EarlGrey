@@ -27,12 +27,12 @@ Earl Grey is a full-automated transposable element (TE) annotation pipeline, lev
 
 # Important Considerations
 
-Earl Grey v7.4.2 uses Dfam 4.0 through the FamDB package. After installation, you MUST download the required Dfam partitions before running analyses. Earl Grey will generate a helper script (`configure_dfam40.sh`) and provide guidance when you run it for the first time. Choose partitions carefully, as the selected subset can influence annotation results and disk usage.
+Earl Grey v7.4.3 uses Dfam 4.0 through the FamDB package. After installation, you MUST download the required Dfam partitions before running analyses. Earl Grey will generate a helper script (`configure_dfam40.sh`) and provide guidance when you run it for the first time. Choose partitions carefully, as the selected subset can influence annotation results and disk usage.
 
 # Notes / Updates
 
 ## IMPORTANT
-Recent updates to RepeatModeler `2.0.9` bring large changes to Dfam. Please ensure you are happy to use Dfam 4.0 and latest tool versions if you want to use Earl Grey 7.4.2. If you want to ensure reproducibility with earlier analyses, use Earl Grey 7.2.6 with Dfam 3.9.
+Recent updates to RepeatModeler `2.0.9` bring large changes to Dfam. Please ensure you are happy to use Dfam 4.0 and latest tool versions if you want to use Earl Grey 7.4.3. If you want to ensure reproducibility with earlier analyses, use Earl Grey 7.2.6 with Dfam 3.9.
 
 We often get questions related to runtime. TE curation and annotation remains resource and time intensive. Fast is not necessarily better, and runtime is highly dependent on genome size, complexity, and repeat content. Runs will likely take longer than you might expect. As generic benchmarks, a 40Mb genome can take anywhere from a few hours to a day, 400Mb up to around 4-5 days, a 3Gb genome ~a week, and a 25Gb genome several weeks. Each step checkpoints, so if you have server limits, you can resubmit the same script with the same parameters. `TEstrainer` and the final `divergence calculator` can use substantial memory. Check logs carefully for OOM errors.
 
@@ -61,6 +61,11 @@ OpenBLAS blas_thread_init: or set a smaller OPENBLAS_NUM_THREADS to fit into wha
 TEstrainer limits BLAS/OpenMP threads to one per subprocess. If this message appears in another stage, try rerunning with fewer threads.
 
 # Changes in Latest Release
+Earl Grey v7.4.3 fixes a TEstrainer failure when trimming leaves empty sequences ([#340](https://github.com/TobyBaril/EarlGrey/issues/340)):
+
+- **Empty sequences no longer stop TEstrainer** (`scripts/TEstrainer/scripts/TEtrim.py`): copies that are empty after trimming are excluded before BLAST, which previously failed with `Sequence contains no data`. If too few non-empty copies remain, or the new consensus is empty, the current consensus is retained for that iteration. If the original consensus itself is empty, the raw input consensus is kept. These families are listed in `sequences_to_check.tsv` in the TEstrainer output directory so they can be reviewed. Other BLAST errors still fail the run.
+
+### Previous Changes
 Earl Grey v7.4.2 fixes filtered summaries and improves resume and installation behaviour:
 
 - **Short TE filtering applied to filtered summaries** ([#338](https://github.com/TobyBaril/EarlGrey/pull/338), `scripts/mergeRepeats.R`): when `-m yes`, TEs of 100 bp or shorter are now excluded from `filteredRepeats.summary`, matching `filteredRepeats.bed`. With `-m no`, short TEs remain in the summary.
@@ -68,7 +73,6 @@ Earl Grey v7.4.2 fixes filtered summaries and improves resume and installation b
 - **Library and merge fixes:** custom and curated libraries can both be used for initial masking; resumed custom-library runs retain the library. Strict-merge fallback now feeds downstream analyses, and divergence can be rerun on resume.
 - **Container releases:** the Docker image is built from the current conda recipe, with a release workflow for publishing versioned images.
 
-### Previous Changes
 Earl Grey v7.4.1 fixes repeat summary double-counting of SINE subclasses ([#335](https://github.com/TobyBaril/EarlGrey/issues/335)).
 
 Earl Grey v7.4.0 reduces TEstrainer memory pressure and adds controls for large families:
@@ -482,13 +486,13 @@ If you would like to try Earl Grey, or prefer to use it in a browser, you can do
 
 # Recommended Installation with Conda or Mamba
 
-Once Earl Grey v7.4.2 is available from the `bioconda` channel, install it with its required dependencies using:
+Once Earl Grey v7.4.3 is available from the `bioconda` channel, install it with its required dependencies using:
 ```
 # With conda
-conda create -n earlgrey -c conda-forge -c bioconda earlgrey=7.4.2
+conda create -n earlgrey -c conda-forge -c bioconda earlgrey=7.4.3
 
 # With mamba
-mamba create -n earlgrey -c conda-forge -c bioconda earlgrey=7.4.2
+mamba create -n earlgrey -c conda-forge -c bioconda earlgrey=7.4.3
 
 # Then run
 earlGrey
@@ -524,36 +528,29 @@ After this, you are ready to go! Just remember to activate the _intel_ terminal 
 
 # Docker Container 
 
-A Docker container is provided without pre-downloaded Dfam partitions. Stable GitHub releases build and publish versioned `-nodfam` images and `latest-nodfam` when the Docker Hub credentials are configured. See the [Docker instructions](Docker/README.md) for building and configuring the image.
+A public Docker image is available without pre-downloaded Dfam partitions. Use
+the versioned tag for reproducible analyses, or `latest-nodfam` to follow the
+latest published release:
 
+To run interactively, bind the host directory containing your genome to
+`/data`. Replace `/path/to/your/data` with the absolute path to your existing
+data directory:
+
+```bash
+docker run -it -v "/path/to/your/data:/data" \
+  --entrypoint /bin/bash tobybaril/earlgrey:7.4.3-nodfam
+
+# Inside the container, download the required Dfam 4.0 partitions:
+download_dfam.py
+
+# Run the analysis using files in the bound directory:
+cd /data
+earlGrey -g /data/GENOME.fasta -s mySpecies -o /data/ -t 8
+exit
 ```
-# Interactive mode
-# Latest available image with no preconfigured partitions (RECOMMENDED!) - bind a directory, in my case the current directory using pwd
-docker run -it -v "$(pwd):/data" --entrypoint /bin/bash tobybaril/earlgrey:latest-nodfam
-# change to library directory
-cd /data/
-# run earlGrey to make the configuration script
-earlGrey
 
-# run the configuration script (this uses the interactive FamDB downloader)
-bash configure_dfam40.sh
-
-# return to your data directory
-cd /data/
-
-# to quit the container and leave it running so you can commit the configured changes
-# ctrl + p; ctrl + q
-
-# get container ID to commit (not necessarily required if you leave the container running). If you kill the container and start again, you would need to reconfigure the DFAM libraries, so this is recommended. However, the container will be BIG depending on which parts of DFAM you pull.
-docker ps -a
-
-# commit the modified container so you can use at will (replace yourdockerusername with your docker username)
-docker commit [container_ID] yourdockerusername/earlgrey:configured
-
-# you can then run non-interatively if required:
-docker run -v "$(pwd):/data" yourdockerusername/earlgrey:configured earlGrey -g /data/GENOME.fasta -s nonInteractiveTest -o /data/ -t 8
-
-# alternatively you can still run interactive sessions
-docker run -it -v "$(pwd):/data" --entrypoint /bin/bash yourdockerusername/earlgrey:configured
-``` 
+Outputs written to `/data` persist on the host, but the Dfam partitions are
+stored in the container. See the [Docker instructions](Docker/README.md) for
+reusing the configured container, direct runs, and optional local builds. For
+Singularity, see the [Singularity instructions](Singularity/README.md).
 
