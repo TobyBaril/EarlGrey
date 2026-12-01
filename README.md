@@ -524,36 +524,29 @@ After this, you are ready to go! Just remember to activate the _intel_ terminal 
 
 # Docker Container 
 
-A Docker container is provided without pre-downloaded Dfam partitions. Stable GitHub releases build and publish versioned `-nodfam` images and `latest-nodfam` when the Docker Hub credentials are configured. See the [Docker instructions](Docker/README.md) for building and configuring the image.
+A public Docker image is available without pre-downloaded Dfam partitions. Use
+the versioned tag for reproducible analyses, or `latest-nodfam` to follow the
+latest published release:
 
+To run interactively, bind the host directory containing your genome to
+`/data`. Replace `/path/to/your/data` with the absolute path to your existing
+data directory:
+
+```bash
+docker run -it -v "/path/to/your/data:/data" \
+  --entrypoint /bin/bash tobybaril/earlgrey:7.4.2-nodfam
+
+# Inside the container, download the required Dfam 4.0 partitions:
+download_dfam.py
+
+# Run the analysis using files in the bound directory:
+cd /data
+earlGrey -g /data/GENOME.fasta -s mySpecies -o /data/ -t 8
+exit
 ```
-# Interactive mode
-# Latest available image with no preconfigured partitions (RECOMMENDED!) - bind a directory, in my case the current directory using pwd
-docker run -it -v "$(pwd):/data" --entrypoint /bin/bash tobybaril/earlgrey:latest-nodfam
-# change to library directory
-cd /data/
-# run earlGrey to make the configuration script
-earlGrey
 
-# run the configuration script (this uses the interactive FamDB downloader)
-bash configure_dfam40.sh
-
-# return to your data directory
-cd /data/
-
-# to quit the container and leave it running so you can commit the configured changes
-# ctrl + p; ctrl + q
-
-# get container ID to commit (not necessarily required if you leave the container running). If you kill the container and start again, you would need to reconfigure the DFAM libraries, so this is recommended. However, the container will be BIG depending on which parts of DFAM you pull.
-docker ps -a
-
-# commit the modified container so you can use at will (replace yourdockerusername with your docker username)
-docker commit [container_ID] yourdockerusername/earlgrey:configured
-
-# you can then run non-interatively if required:
-docker run -v "$(pwd):/data" yourdockerusername/earlgrey:configured earlGrey -g /data/GENOME.fasta -s nonInteractiveTest -o /data/ -t 8
-
-# alternatively you can still run interactive sessions
-docker run -it -v "$(pwd):/data" --entrypoint /bin/bash yourdockerusername/earlgrey:configured
-``` 
+Outputs written to `/data` persist on the host, but the Dfam partitions are
+stored in the container. See the [Docker instructions](Docker/README.md) for
+reusing the configured container, direct runs, and optional local builds. For
+Singularity, see the [Singularity instructions](Singularity/README.md).
 

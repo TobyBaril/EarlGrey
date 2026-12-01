@@ -1,6 +1,10 @@
 # Singularity image for Earl Grey
 
-A Singularity image can be built from the Docker image hosted on Docker Hub. The image contains no pre-configured Dfam partitions, but will generate a configuration script on first run of `earlGrey`. You will need to configure the Dfam libraries once, then you can use the configured sandbox for all subsequent analyses.
+A Singularity image can be built from the public Docker Hub image. Use the
+versioned tag for reproducible analyses; `latest-nodfam` tracks the latest
+published release and may change. The image contains no Dfam partitions. You
+will need to configure the libraries before running analyses, then you can use
+the configured sandbox for subsequent runs.
 
 Wherever you start this is where your `/data` directory will point to inside the container. Make sure your genome assembly is found here, or change `$(pwd)` in the below commands to the directory where you want to perform your analysis.
 
@@ -10,14 +14,10 @@ Wherever you start this is where your `/data` directory will point to inside the
 
 ```bash
 # Build a writable sandbox from the Docker image
-singularity build --sandbox earlgrey_sandbox/ docker://tobybaril/earlgrey:latest-nodfam
+singularity build --sandbox earlgrey_sandbox/ docker://tobybaril/earlgrey:7.4.2-nodfam
 
 # Run the sandbox interactively with write access, binding your working directory to /data
-singularity shell -C --bind $(pwd):/data --writable earlgrey_sandbox/
-
-# Inside the container: change to the data directory and run earlGrey to generate the configuration script
-cd /data/
-earlGrey
+singularity shell -C --bind "$(pwd):/data" --writable earlgrey_sandbox/
 
 # Run the interactive FamDB downloader and select the Dfam 4.0 partitions you need.
 download_dfam.py
@@ -33,10 +33,10 @@ exit
 
 ```bash
 # Run the configured sandbox interactively
-singularity shell -C --bind $(pwd):/data --writable earlgrey_sandbox/
+singularity shell -C --bind "$(pwd):/data" --writable earlgrey_sandbox/
 
 # Or run non-interactively
-singularity exec -C --bind $(pwd):/data --writable earlgrey_sandbox/ earlGrey -g /data/GENOME.fasta -s mySpecies -o /data/ -t 8
+singularity exec -C --bind "$(pwd):/data" --writable earlgrey_sandbox/ earlGrey -g /data/GENOME.fasta -s mySpecies -o /data/ -t 8
 ```
 
 ## Optional: convert the configured sandbox to a portable SIF
@@ -47,5 +47,5 @@ Once Dfam is configured, you can convert the sandbox to a read-only SIF file for
 singularity build earlgrey_configured.sif earlgrey_sandbox/
 
 # Run non-interactively with the configured SIF
-singularity exec -C --bind $(pwd):/data earlgrey_configured.sif earlGrey -g /data/GENOME.fasta -s mySpecies -o /data/ -t 8
+singularity exec -C --bind "$(pwd):/data" earlgrey_configured.sif earlGrey -g /data/GENOME.fasta -s mySpecies -o /data/ -t 8
 ```

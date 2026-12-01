@@ -1,2 +1,2 @@
 The legacy source-download container build is no longer supported.
-See Docker/README.md for the current build, Dfam configuration, and release workflow.
+See Docker/README.md for the public image, Dfam configuration, and release workflow.

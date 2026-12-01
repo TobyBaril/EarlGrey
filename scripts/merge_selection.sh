@@ -16,7 +16,7 @@ selectMergeDir()
 		[ -f "${mergeDir}/${species}.filteredRepeats.summary" ]
 }
 
-mergeRep()
+ thmergeRep()
 {
 	local root="${OUTDIR}/${species}_mergedRepeats" backup selection
 	local -a args
