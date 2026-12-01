@@ -14,7 +14,7 @@ Wherever you start this is where your `/data` directory will point to inside the
 
 ```bash
 # Build a writable sandbox from the Docker image
-singularity build --sandbox earlgrey_sandbox/ docker://tobybaril/earlgrey:7.4.2-nodfam
+singularity build --sandbox earlgrey_sandbox/ docker://tobybaril/earlgrey:7.4.3-nodfam
 
 # Run the sandbox interactively with write access, binding your working directory to /data
 singularity shell -C --bind "$(pwd):/data" --writable earlgrey_sandbox/

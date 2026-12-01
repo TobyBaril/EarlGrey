@@ -9,7 +9,7 @@ shell, and download the partitions before running an analysis. Replace
 
 ```bash
 docker run -it -v "/path/to/your/data:/data" \
-  --entrypoint /bin/bash tobybaril/earlgrey:7.4.2-nodfam
+  --entrypoint /bin/bash tobybaril/earlgrey:7.4.3-nodfam
 
 # Inside the container:
 download_dfam.py
@@ -36,7 +36,7 @@ that container if you intend to reuse its partitions. Alternatively, save it as
 a local image:
 
 ```bash
-docker commit CONTAINER_ID earlgrey:7.4.2-configured
+docker commit CONTAINER_ID earlgrey:7.4.3-configured
 ```
 
 The configured image is local, not the public `-nodfam` image; repeat the
@@ -53,7 +53,7 @@ replace `$(pwd)` with its absolute path.
 Run an analysis directly:
 
 ```bash
-docker run --rm -v "$(pwd):/data" earlgrey:7.4.2-configured \
+docker run --rm -v "$(pwd):/data" earlgrey:7.4.3-configured \
   earlGrey -g /data/GENOME.fasta -s mySpecies -o /data/ -t 8
 ```
 
@@ -61,7 +61,7 @@ Or open an interactive shell and run commands inside the container:
 
 ```bash
 docker run --rm -it -v "$(pwd):/data" \
-  --entrypoint /bin/bash earlgrey:7.4.2-configured
+  --entrypoint /bin/bash earlgrey:7.4.3-configured
 # Inside the container:
 cd /data
 earlGrey -g /data/GENOME.fasta -s mySpecies -o /data/ -t 8
