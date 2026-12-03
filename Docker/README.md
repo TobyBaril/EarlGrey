@@ -2,14 +2,14 @@
 
 ## Interactive setup and analysis
 
-The image contains Earl Grey and its dependencies, but no Dfam partitions. Bind
+Once published, the v7.5.0 image contains Earl Grey and its dependencies, but no Dfam partitions. Bind
 the host directory containing your genome to `/data`, start an interactive
 shell, and download the partitions before running an analysis. Replace
 `/path/to/your/data` with the absolute path to your existing data directory:
 
 ```bash
 docker run -it -v "/path/to/your/data:/data" \
-  --entrypoint /bin/bash tobybaril/earlgrey:7.4.3-nodfam
+  --entrypoint /bin/bash tobybaril/earlgrey:7.5.0-nodfam
 
 # Inside the container:
 download_dfam.py
@@ -36,7 +36,7 @@ that container if you intend to reuse its partitions. Alternatively, save it as
 a local image:
 
 ```bash
-docker commit CONTAINER_ID earlgrey:7.4.3-configured
+docker commit CONTAINER_ID earlgrey:7.5.0-configured
 ```
 
 The configured image is local, not the public `-nodfam` image; repeat the
@@ -53,7 +53,7 @@ replace `$(pwd)` with its absolute path.
 Run an analysis directly:
 
 ```bash
-docker run --rm -v "$(pwd):/data" earlgrey:7.4.3-configured \
+docker run --rm -v "$(pwd):/data" earlgrey:7.5.0-configured \
   earlGrey -g /data/GENOME.fasta -s mySpecies -o /data/ -t 8
 ```
 
@@ -61,7 +61,7 @@ Or open an interactive shell and run commands inside the container:
 
 ```bash
 docker run --rm -it -v "$(pwd):/data" \
-  --entrypoint /bin/bash earlgrey:7.4.3-configured
+  --entrypoint /bin/bash earlgrey:7.5.0-configured
 # Inside the container:
 cd /data
 earlGrey -g /data/GENOME.fasta -s mySpecies -o /data/ -t 8

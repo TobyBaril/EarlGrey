@@ -27,12 +27,12 @@ Earl Grey is a full-automated transposable element (TE) annotation pipeline, lev
 
 # Important Considerations
 
-Earl Grey v7.4.3 uses Dfam 4.0 through the FamDB package. After installation, you MUST download the required Dfam partitions before running analyses. Earl Grey will generate a helper script (`configure_dfam40.sh`) and provide guidance when you run it for the first time. Choose partitions carefully, as the selected subset can influence annotation results and disk usage.
+Earl Grey v7.5.0 uses Dfam 4.0 through the FamDB package. After installation, you MUST download the required Dfam partitions before running analyses. Earl Grey will generate a helper script (`configure_dfam40.sh`) and provide guidance when you run it for the first time. Choose partitions carefully, as the selected subset can influence annotation results and disk usage.
 
 # Notes / Updates
 
 ## IMPORTANT
-Recent updates to RepeatModeler `2.0.9` bring large changes to Dfam. Please ensure you are happy to use Dfam 4.0 and latest tool versions if you want to use Earl Grey 7.4.3. If you want to ensure reproducibility with earlier analyses, use Earl Grey 7.2.6 with Dfam 3.9.
+Recent updates to RepeatModeler `2.0.9` bring large changes to Dfam. Please ensure you are happy to use Dfam 4.0 and latest tool versions if you want to use Earl Grey 7.5.0. If you want to ensure reproducibility with earlier analyses, use Earl Grey 7.2.6 with Dfam 3.9.
 
 We often get questions related to runtime. TE curation and annotation remains resource and time intensive. Fast is not necessarily better, and runtime is highly dependent on genome size, complexity, and repeat content. Runs will likely take longer than you might expect. As generic benchmarks, a 40Mb genome can take anywhere from a few hours to a day, 400Mb up to around 4-5 days, a 3Gb genome ~a week, and a 25Gb genome several weeks. Each step checkpoints, so if you have server limits, you can resubmit the same script with the same parameters. `TEstrainer` and the final `divergence calculator` can use substantial memory. Check logs carefully for OOM errors.
 
@@ -61,11 +61,13 @@ OpenBLAS blas_thread_init: or set a smaller OPENBLAS_NUM_THREADS to fit into wha
 TEstrainer limits BLAS/OpenMP threads to one per subprocess. If this message appears in another stage, try rerunning with fewer threads.
 
 # Changes in Latest Release
+Earl Grey v7.5.0 adds `-u yes` to include uncurated Dfam families when using `-r`, in all three entry points. Curated families remain the default. Uncurated families can contain misclassified elements, non-TE sequences, and many unknowns; interpret annotations accordingly.
+
+### Previous Changes
 Earl Grey v7.4.3 fixes a TEstrainer failure when trimming leaves empty sequences ([#340](https://github.com/TobyBaril/EarlGrey/issues/340)):
 
 - **Empty sequences no longer stop TEstrainer** (`scripts/TEstrainer/scripts/TEtrim.py`): copies that are empty after trimming are excluded before BLAST, which previously failed with `Sequence contains no data`. If too few non-empty copies remain, or the new consensus is empty, the current consensus is retained for that iteration. If the original consensus itself is empty, the raw input consensus is kept. These families are listed in `sequences_to_check.tsv` in the TEstrainer output directory so they can be reviewed. Other BLAST errors still fail the run.
 
-### Previous Changes
 Earl Grey v7.4.2 fixes filtered summaries and improves resume and installation behaviour:
 
 - **Short TE filtering applied to filtered summaries** ([#338](https://github.com/TobyBaril/EarlGrey/pull/338), `scripts/mergeRepeats.R`): when `-m yes`, TEs of 100 bp or shorter are now excluded from `filteredRepeats.summary`, matching `filteredRepeats.bed`. With `-m no`, short TEs remain in the summary.
@@ -320,8 +322,19 @@ Because RepeatModeler performs random sampling of the genome to seed consensus b
 Given an input genome, Earl Grey will run through numerous steps to identify, curate, and annotate transposable elements (TEs). We recommend running earlGrey within a tmux or screen session, so that you can log off and leave Earl Grey running.
 
 When both `-r` and `-l` are supplied to `earlGrey` or `earlGreyLibConstruct`,
-the initial mask uses both the selected curated sequences and the custom
-library. In `earlGrey`, both are also included in the final annotation library.
+the initial mask uses both the selected Dfam sequences and the custom library.
+In `earlGrey`, both are also included in the final annotation library.
+
+All three commands (`earlGrey`, `earlGreyLibConstruct`, and
+`earlGreyAnnotationOnly`) use curated Dfam families by default (`-u no`). Add `-u yes` with
+`-r` to include uncurated families in the Dfam library and any species-based
+initial mask. For example, `earlGreyAnnotationOnly -g genome.fa -s sample -o results -r arthropoda -u yes`.
+The installed Dfam partitions determine which families are available. **Warning:**
+uncurated families may contain misclassified elements, non-TE sequences, and many unknowns, which
+can affect annotations. `-u` does not alter a custom `-l` library and has no
+effect without `-r`. Changing this setting with `-r` requires a fresh output
+directory rather than resuming an existing run. The existing
+`[speciesName]_Curated_Library` directory name is retained even with `-u`.
 
 There are several required and optional parameters for your Earl Grey run:
 ```
@@ -333,6 +346,7 @@ Required Parameters:
 	Optional Parameters:
 		-t == Number of Threads (DO NOT specify more than are available)
 		-r == RepeatMasker search term (e.g arthropoda/eukarya)
+		-u == Include uncurated Dfam families with -r (yes/no, Default: no)
 		-l == Starting consensus library for an initial mask (in fasta format)
 		-i == Number of Iterations to BLAST, Extract, Extend (Default: 10)
 		-f == Number flanking basepairs to extract (Default: 1000)
@@ -486,13 +500,13 @@ If you would like to try Earl Grey, or prefer to use it in a browser, you can do
 
 # Recommended Installation with Conda or Mamba
 
-Once Earl Grey v7.4.3 is available from the `bioconda` channel, install it with its required dependencies using:
+Once Earl Grey v7.5.0 is available from the `bioconda` channel, install it with its required dependencies using:
 ```
 # With conda
-conda create -n earlgrey -c conda-forge -c bioconda earlgrey=7.4.3
+conda create -n earlgrey -c conda-forge -c bioconda earlgrey=7.5.0
 
 # With mamba
-mamba create -n earlgrey -c conda-forge -c bioconda earlgrey=7.4.3
+mamba create -n earlgrey -c conda-forge -c bioconda earlgrey=7.5.0
 
 # Then run
 earlGrey
@@ -528,7 +542,8 @@ After this, you are ready to go! Just remember to activate the _intel_ terminal 
 
 # Docker Container 
 
-A public Docker image is available without pre-downloaded Dfam partitions. Use
+A public Docker image is available without pre-downloaded Dfam partitions. Once
+the v7.5.0 image is published, use
 the versioned tag for reproducible analyses, or `latest-nodfam` to follow the
 latest published release:
 
@@ -538,7 +553,7 @@ data directory:
 
 ```bash
 docker run -it -v "/path/to/your/data:/data" \
-  --entrypoint /bin/bash tobybaril/earlgrey:7.4.3-nodfam
+  --entrypoint /bin/bash tobybaril/earlgrey:7.5.0-nodfam
 
 # Inside the container, download the required Dfam 4.0 partitions:
 download_dfam.py

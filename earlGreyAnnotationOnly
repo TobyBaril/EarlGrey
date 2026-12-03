@@ -4,7 +4,7 @@ set -eo pipefail
 usage()
 {
 	echo "	#############################
-	earlGrey version 7.4.3
+	earlGrey version 7.5.0
 	Required Parameters:
 		-g == genome.fasta
 		-s == species name
@@ -16,6 +16,7 @@ usage()
 	Optional Parameters:
 		-t == Number of Threads (DO NOT specify more than are available)
        	-r == RepeatMasker species for annotation, or addition to custom library (Default: None)
+		-u == Include uncurated Dfam families with -r (yes/no, Default: no)
 		-m == Remove annotations of 100bp or shorter? (yes/no, Default: no)
 		-d == Create soft-masked genome at the end? (yes/no, Default: no)
 		-e == Run HELIANO as an optional step to detect Helitrons (yes/no, Default: no)
@@ -144,7 +145,7 @@ runningTea()
 	     ) ( (
 	   _______)_
 	.-'---------|  
-       ( C|/\/\/\/\/|
+   ( C|/\/\/\/\/|
 	'-./\/\/\/\/|
 	  '_________'
 	   '-------'
@@ -258,7 +259,7 @@ dfamCheck()
 	resolveFamdbPath
 	expected_file="${libpath}dfam40.0.h5"
 	if [ ! -f "$expected_file" ] ; then
-		echo "WARNING: Earl Grey v7.4.3 uses Dfam v4.0."
+		echo "WARNING: Earl Grey v7.5.0 uses Dfam v4.0."
     		echo "Before using Earl Grey, you MUST download the required partitions from Dfam (https://dfam.org/releases/Dfam_4.0/families/FamDB/)"
     		echo "These must be located at ${library_path}/. Then, you must reconfigure RepeatMasker before using Earl Grey."
     		echo "I have written the required commands for you to faciliate the process."
@@ -292,7 +293,8 @@ dfamCheck()
 
 # Main #
 
-while getopts g:s:o:t:r:l:m:d:e:h option
+includeUncurated=no
+while getopts g:s:o:t:r:l:m:d:e:u:h option
 do
 	case "${option}" 
 		in
@@ -303,6 +305,7 @@ do
 		f) Flank=${OPTARG};;
 		i) num=${OPTARG};;
 		r) RepSpec=${OPTARG};;
+		u) includeUncurated=${OPTARG};;
 		l) startCust=${OPTARG};;
 		c) cluster=${OPTARG};;
 		m) margin=${OPTARG};;
@@ -311,8 +314,16 @@ do
 		a) min_seq=${OPTARG};;
 		e) heli=${OPTARG};;
 		h) usage; exit 0;; 
+		?) exit 1;;
 	esac
 done
+
+if [[ "$includeUncurated" != yes && "$includeUncurated" != no ]]; then
+	echo "ERROR: -u must be yes or no" >&2; exit 1
+fi
+
+curatedOption=(--curated)
+if [ "$includeUncurated" = yes ]; then curatedOption=(); fi
 
 SECONDS=0
 
@@ -328,12 +339,21 @@ source "${SCRIPT_DIR}/merge_selection.sh"
 libraryHash=""
 if [ -n "$startCust" ]; then libraryHash=$(sha256sum "$startCust" | cut -d' ' -f1); fi
 genomeHash=$(sha256sum "$genome" | cut -d' ' -f1)
-prepareRunState earlGreyAnnotationOnly "$genomeHash" "$RepSpec" "$startCust" "$libraryHash" "$margin" "$heli"
+runOptions=(earlGreyAnnotationOnly "$genomeHash" "$RepSpec" "$startCust" "$libraryHash" "$margin" "$heli")
+if [ "$includeUncurated" = yes ] && [ -n "$RepSpec" ]; then runOptions+=(uncurated); fi
+prepareRunState "${runOptions[@]}"
 stage="Making Directories" && runningTea
 makeDirectory
 
 # Start Logs - only bother starting if everything is present and correct
 exec > >(tee "${OUTDIR}/${species}_EarlGrey.log") 2>&1
+if [ "$includeUncurated" = yes ]; then
+	if [ -n "$RepSpec" ]; then
+		echo "WARNING: Including uncurated Dfam families; these may contain misclassified elements, non-TE sequences, and many unknowns."
+	else
+		echo "WARNING: -u has no effect without a Dfam search term (-r)."
+	fi
+fi
 stage="Cleaning Genome" && runningTea
 prepGenome
 sleep 1
@@ -347,7 +367,7 @@ if [ ! -z "$RepSpec" ]; then
 	if [ -d "$rm_share" ]; then
 		PATH=$PATH:"$rm_share"
 	fi
-	famdb.py -i "$libpath" families -f fasta_name --include-class-in-name -a -d --curated $RepSpec > ${OUTDIR}/${species}_Curated_Library/${RepSpec}.RepeatMasker.lib
+	famdb.py -i "$libpath" families -f fasta_name --include-class-in-name -a -d "${curatedOption[@]}" "$RepSpec" > ${OUTDIR}/${species}_Curated_Library/${RepSpec}.RepeatMasker.lib
 	RepSub=${OUTDIR}/${species}_Curated_Library/${RepSpec}.RepeatMasker.lib
 	if [ -z "$startCust" ]; then
 		latestFile=$RepSub
