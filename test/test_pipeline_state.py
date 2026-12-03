@@ -227,6 +227,131 @@ firstMask() { return 99; }
                                 self.assertIn(">curated", combined)
 
 
+class DfamSelectionTests(unittest.TestCase):
+    def run_pipeline(self, root, entrypoint, use_species, use_custom, uncurated):
+        source = (ROOT / entrypoint).read_text()
+        main = source.index("# Main #")
+        end = source.index("# Stage 5.5" if entrypoint == "earlGreyAnnotationOnly"
+                           else "# Step 3 -", main)
+        harness = (source[:main] + "\ndfamCheck() { :; }\nprepGenome() { :; }\n"
+                   "sleep() { :; }\n" + source[main:end])
+        if entrypoint == "earlGrey":
+            final_start = source.index("maskLibrary=$latestFile", end)
+            final_end = source.index("if [ ! -f ${OUTDIR}/${species}_RepeatMasker_Against_Custom_Library/", final_start)
+            harness += '\nlatestFile="$TEST_DE_NOVO"\n' + source[final_start:final_end] + "\nnovoMask\n"
+        script_line = next(line for line in harness.splitlines()
+                           if line.startswith("SCRIPT_DIR="))
+        harness = harness.replace(script_line, f'SCRIPT_DIR="{ROOT / "scripts"}"')
+        arguments = ["-g", str(root / "genome.fa"), "-s", "sample",
+                     "-o", str(root), "-t", "4"]
+        if use_species:
+            arguments += ["-r", "taxon"]
+        if use_custom:
+            arguments += ["-l", str(root / "custom.fa")]
+        if uncurated is True:
+            arguments += ["-u", "yes"]
+        elif isinstance(uncurated, str):
+            arguments += ["-u"]
+            if uncurated:
+                arguments.append(uncurated)
+        env = os.environ.copy()
+        env.update(PATH=f'{root / "bin"}:{env["PATH"]}',
+                   MOCK_LOG=str(root / "commands"), MOCK_LIBRARY=str(root / "used.fa"),
+                   TEST_DE_NOVO=str(root / "denovo.fa"))
+        return subprocess.run(["bash", "-c", harness, "bash", *arguments],
+                              env=env, text=True, capture_output=True)
+
+    def setup_mocks(self, root):
+        (root / "bin").mkdir()
+        (root / "share/RepeatMasker/Libraries/famdb").mkdir(parents=True)
+        (root / "genome.fa").write_text(">chr\nACGT\n")
+        (root / "custom.fa").write_text(">custom\nAAAA\n")
+        (root / "denovo.fa").write_text(">denovo\nTTTT\n")
+        famdb = root / "bin/famdb.py"
+        famdb.write_text(
+            "#!/bin/bash\n"
+            'printf "famdb %s\\n" "$*" >> "$MOCK_LOG"\n'
+            "printf '>curated\\nCCCC\\n'\n"
+            'if [[ " $* " != *" --curated "* ]]; then printf ">uncurated\\nGGGG\\n"; fi\n'
+        )
+        masker = root / "bin/RepeatMasker"
+        masker.write_text(
+            "#!/bin/bash\n"
+            'printf "masker %s\\n" "$*" >> "$MOCK_LOG"\n'
+            'while [ "$#" -gt 0 ]; do\n'
+            '  case "$1" in -dir) dir="$2"; shift;; -lib) cp "$2" "$MOCK_LIBRARY"; shift;; esac\n'
+            "  shift\n"
+            "done\n"
+            'touch "$dir/input.masked" "$dir/input.tbl"\n'
+        )
+        famdb.chmod(0o755)
+        masker.chmod(0o755)
+
+    def test_dfam_selection_and_resume(self):
+        for entrypoint in ("earlGrey", "earlGreyLibConstruct", "earlGreyAnnotationOnly"):
+            for use_custom in (False, True):
+                for uncurated in (False, True):
+                    with self.subTest(entrypoint=entrypoint, custom=use_custom,
+                                      uncurated=uncurated), tempfile.TemporaryDirectory() as tmp:
+                        root = Path(tmp)
+                        self.setup_mocks(root)
+                        result = self.run_pipeline(root, entrypoint, True, use_custom, uncurated)
+                        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                        commands = (root / "commands").read_text().splitlines()
+                        famdb = next(line.split() for line in commands if line.startswith("famdb "))
+                        masker = next(line.split() for line in commands if line.startswith("masker "))
+                        self.assertEqual("--curated" in famdb, not uncurated)
+                        direct_species = not use_custom and entrypoint != "earlGreyAnnotationOnly"
+                        self.assertEqual("-species" in masker, direct_species)
+                        self.assertEqual("-uncurated" in masker, uncurated and direct_species)
+                        extracted = (root / "sample_EarlGrey/sample_Curated_Library/taxon.RepeatMasker.lib").read_text()
+                        self.assertIn(">curated", extracted)
+                        self.assertEqual(">uncurated" in extracted, uncurated)
+                        if not direct_species or entrypoint == "earlGrey":
+                            used = (root / "used.fa").read_text()
+                            self.assertEqual(">uncurated" in used, uncurated)
+                            self.assertEqual(">custom" in used, use_custom)
+                            if entrypoint == "earlGrey":
+                                self.assertIn(">denovo", used)
+                        self.assertEqual("misclassified" in result.stdout, uncurated)
+                        if uncurated:
+                            self.assertIn("non-TE sequences", result.stdout)
+                        self.assertEqual(self.run_pipeline(root, entrypoint, True, use_custom, uncurated).returncode, 0)
+                        mismatch = self.run_pipeline(root, entrypoint, True, use_custom, not uncurated)
+                        self.assertNotEqual(mismatch.returncode, 0)
+                        self.assertIn("fresh output directory", mismatch.stderr)
+
+    def test_unrelated_custom_library_is_unchanged(self):
+        for entrypoint in ("earlGrey", "earlGreyLibConstruct", "earlGreyAnnotationOnly"):
+            with self.subTest(entrypoint=entrypoint), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                self.setup_mocks(root)
+                result = self.run_pipeline(root, entrypoint, False, True, True)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn("-u has no effect", result.stdout)
+                used = (root / "used.fa").read_text()
+                self.assertIn(">custom\nAAAA\n", used)
+                self.assertNotIn(">uncurated", used)
+                commands = (root / "commands").read_text()
+                self.assertNotIn("famdb ", commands)
+                self.assertNotIn("-uncurated", commands)
+                self.assertEqual(self.run_pipeline(root, entrypoint, False, True, False).returncode, 0)
+
+    def test_explicit_no_and_invalid_options(self):
+        for entrypoint in ("earlGrey", "earlGreyLibConstruct", "earlGreyAnnotationOnly"):
+            with self.subTest(entrypoint=entrypoint), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                self.setup_mocks(root)
+                result = self.run_pipeline(root, entrypoint, True, False, "no")
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn("--curated", (root / "commands").read_text())
+                self.assertEqual(self.run_pipeline(root, entrypoint, True, False, False).returncode, 0)
+                for value in ("invalid", ""):
+                    invalid = self.run_pipeline(root, entrypoint, True, False, value)
+                    self.assertNotEqual(invalid.returncode, 0)
+                    self.assertIn("-u" if value else "argument -- u", invalid.stderr)
+
+
 class DownstreamMergeTests(unittest.TestCase):
     def test_selected_merge_and_library_are_used(self):
         for entrypoint in ("earlGrey", "earlGreyAnnotationOnly"):

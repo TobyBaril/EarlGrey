@@ -1,6 +1,6 @@
 # Singularity image for Earl Grey
 
-A Singularity image can be built from the public Docker Hub image. Use the
+A Singularity image can be built from the public Docker Hub image once v7.5.0 is published. Use the
 versioned tag for reproducible analyses; `latest-nodfam` tracks the latest
 published release and may change. The image contains no Dfam partitions. You
 will need to configure the libraries before running analyses, then you can use
@@ -14,7 +14,7 @@ Wherever you start this is where your `/data` directory will point to inside the
 
 ```bash
 # Build a writable sandbox from the Docker image
-singularity build --sandbox earlgrey_sandbox/ docker://tobybaril/earlgrey:7.4.3-nodfam
+singularity build --sandbox earlgrey_sandbox/ docker://tobybaril/earlgrey:7.5.0-nodfam
 
 # Run the sandbox interactively with write access, binding your working directory to /data
 singularity shell -C --bind "$(pwd):/data" --writable earlgrey_sandbox/

@@ -4,7 +4,7 @@ set -eo pipefail
 usage()
 {
 	echo "	#############################
-	earlGrey version 7.4.3
+	earlGrey version 7.5.0
 	Required Parameters:
 		-g == genome.fasta
 		-s == species name
@@ -13,6 +13,7 @@ usage()
 	Optional Parameters:
 		-t == Number of Threads (DO NOT specify more than are available)
 		-r == RepeatMasker search term (e.g arthropoda/eukarya)
+		-u == Include uncurated Dfam families with -r (yes/no, Default: no)
 		-l == Starting consensus library for an initial mask (in fasta format)
 		-i == Number of Iterations to BLAST, Extract, Extend (Default: 10)
 		-f == Number flanking basepairs to extract (Default: 1000)
@@ -118,7 +119,7 @@ getRepeatMaskerFasta()
 		PATH=$PATH:"$rm_share"
 	fi
 	mkdir -p $OUTDIR/${species}_Curated_Library/
-	famdb.py -i "$libpath" families -f fasta_name --include-class-in-name -a -d --curated $RepSpec > ${OUTDIR}/${species}_Curated_Library/${RepSpec}.RepeatMasker.lib
+	famdb.py -i "$libpath" families -f fasta_name --include-class-in-name -a -d "${curatedOption[@]}" "$RepSpec" > ${OUTDIR}/${species}_Curated_Library/${RepSpec}.RepeatMasker.lib
 	RepSub=${OUTDIR}/${species}_Curated_Library/${RepSpec}.RepeatMasker.lib
 }
 
@@ -128,7 +129,7 @@ firstMask()
 {
 	cd ${OUTDIR}/${species}_RepeatMasker
 	rmthreads=$(( ProcNum / 4 )); (( rmthreads < 1 )) && rmthreads=1
-	RepeatMasker -species $RepSpec -no_is -lcambig -s -a -pa $rmthreads -dir $OUTDIR/${species}_RepeatMasker $genome
+	RepeatMasker -species "$RepSpec" "${repeatMaskerOption[@]}" -no_is -lcambig -s -a -pa $rmthreads -dir $OUTDIR/${species}_RepeatMasker $genome
 	if [ ! -f ${OUTDIR}/${species}_RepeatMasker/*.masked ]; then
 		echo "ERROR: RepeatMasker failed, please check logs. This is likely because of an invalid species search term, if issue persists please use NCBI Taxids (E.G Drosophila is replaced with 7125)"; exit 2
 	fi
@@ -326,7 +327,7 @@ runningTea()
 	     ) ( (
 	   _______)_
 	.-'---------|  
-       ( C|/\/\/\/\/|
+   ( C|/\/\/\/\/|
 	'-./\/\/\/\/|
 	  '_________'
 	   '-------'
@@ -505,7 +506,7 @@ dfamCheck()
 	resolveFamdbPath
 	expected_file="${libpath}dfam40.0.h5"
 	if [ ! -f "$expected_file" ] ; then
-		echo "WARNING: Earl Grey v7.4.3 uses Dfam v4.0."
+		echo "WARNING: Earl Grey v7.5.0 uses Dfam v4.0."
     		echo "Before using Earl Grey, you MUST download the required partitions from Dfam (https://dfam.org/releases/Dfam_4.0/families/FamDB/)"
     		echo "These must be located at ${library_path}/. Then, you must reconfigure RepeatMasker before using Earl Grey."
     		echo "I have written the required commands for you to faciliate the process."
@@ -542,7 +543,8 @@ dfamCheck()
 strainMemory=64
 strainJobs=auto
 strainAlignment=localpair
-while getopts g:s:o:t:f:i:r:c:l:m:d:n:a:e:q:v:B:J:A:h option
+includeUncurated=no
+while getopts g:s:o:t:f:i:r:c:l:m:d:n:a:e:q:v:B:J:A:u:h option
 do
 	case "${option}"
 		in
@@ -553,6 +555,7 @@ do
 		f) Flank=${OPTARG};;
 		i) num=${OPTARG};;
 		r) RepSpec=${OPTARG};;
+		u) includeUncurated=${OPTARG};;
 		l) startCust=${OPTARG};;
 		c) cluster=${OPTARG};;
 		m) margin=${OPTARG};;
@@ -566,8 +569,20 @@ do
 		J) strainJobs=${OPTARG};;
 		A) strainAlignment=${OPTARG};;
 		h) usage; exit 0;;
+		?) exit 1;;
 	esac
 done
+
+if [[ "$includeUncurated" != yes && "$includeUncurated" != no ]]; then
+	echo "ERROR: -u must be yes or no" >&2; exit 1
+fi
+
+curatedOption=(--curated)
+repeatMaskerOption=()
+if [ "$includeUncurated" = yes ]; then
+	curatedOption=()
+	repeatMaskerOption=(-uncurated)
+fi
 
 SECONDS=0
 
@@ -583,12 +598,21 @@ source "${SCRIPT_DIR}/run_state.sh"
 source "${SCRIPT_DIR}/merge_selection.sh"
 libraryHash=""
 if [ -n "$startCust" ]; then libraryHash=$(sha256sum "$startCust" | cut -d' ' -f1); fi
-prepareRunState earlGrey "$RepSpec" "$startCust" "$libraryHash" "$num" "$Flank" "$no_seq" "$min_seq" "$cluster" "$margin" "$heli" "$strainAlignment"
+runOptions=(earlGrey "$RepSpec" "$startCust" "$libraryHash" "$num" "$Flank" "$no_seq" "$min_seq" "$cluster" "$margin" "$heli" "$strainAlignment")
+if [ "$includeUncurated" = yes ] && [ -n "$RepSpec" ]; then runOptions+=(uncurated); fi
+prepareRunState "${runOptions[@]}"
 stage="Making Directories" && runningTea
 makeDirectory
 
 # Start Logs - only bother starting if everything is present and correct
 exec > >(tee "${OUTDIR}/${species}_EarlGrey.log") 2>&1
+if [ "$includeUncurated" = yes ]; then
+	if [ -n "$RepSpec" ]; then
+		echo "WARNING: Including uncurated Dfam families; these may contain misclassified elements, non-TE sequences, and many unknowns."
+	else
+		echo "WARNING: -u has no effect without a Dfam search term (-r)."
+	fi
+fi
 stage="Cleaning Genome" && runningTea
 prepGenome
 sleep 1
